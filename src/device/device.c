@@ -233,9 +233,10 @@ int device_query_info(device_info_t *dev)
 
     dev->is_cellular = (dev->imei[0] != '\0' || dev->meid[0] != '\0');
 
-    /* DFU mode and USB handle are set externally by usb_dfu module */
-    dev->is_dfu_mode = 0;
-    dev->usb = NULL;
+    /* DFU/recovery flags and USB handle are set by their respective probes */
+    dev->is_dfu_mode      = 0;
+    dev->is_recovery_mode = 0;
+    dev->usb              = NULL;
 
     return (failures > 3) ? -1 : 0;
 }
@@ -273,6 +274,8 @@ void device_print_info(const device_info_t *dev)
            dev->is_cellular ? "YES" : "NO (WiFi-only)");
     printf("  DFU Mode:         %s\n",
            dev->is_dfu_mode ? "YES" : "NO");
+    printf("  Recovery Mode:    %s\n",
+           dev->is_recovery_mode ? "YES" : "NO");
     printf("-------------------------\n\n");
 }
 

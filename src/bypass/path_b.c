@@ -35,7 +35,6 @@
 
 /* Apple USB IDs */
 #define APPLE_VID_PATH_B     0x05AC
-#define RECOVERY_PID_PATH_B  0x1281
 
 /* Forward declarations for module callbacks. */
 static int path_b_probe(device_info_t *dev);
@@ -52,7 +51,8 @@ const bypass_module_t path_b_module = {
  * path_b_probe -- Check if this device is eligible for Path B.
  *
  * Path B targets A12+ devices (not checkm8-vulnerable) that are
- * currently in DFU mode. Returns 1 if compatible, 0 if not, -1 on error.
+ * currently in DFU mode or already in recovery mode. Returns 1 if
+ * compatible, 0 if not, -1 on error.
  */
 static int path_b_probe(device_info_t *dev)
 {
@@ -67,13 +67,14 @@ static int path_b_probe(device_info_t *dev)
         return 0;
     }
 
-    /* Must be in DFU mode for identity manipulation */
-    if (dev->is_dfu_mode != 1) {
-        log_debug("[path_b] Device not in DFU mode, skipping");
+    /* Must be in DFU or recovery mode for identity manipulation */
+    if (dev->is_dfu_mode != 1 && dev->is_recovery_mode != 1) {
+        log_debug("[path_b] Device not in DFU or recovery mode, skipping");
         return 0;
     }
 
-    log_info("[path_b] A12+ device in DFU mode detected -- Path B compatible");
+    log_info("[path_b] A12+ device in %s mode detected -- Path B compatible",
+             dev->is_recovery_mode ? "recovery" : "DFU");
     return 1;
 }
 
@@ -132,13 +133,15 @@ static int step_reboot_to_recovery(device_info_t *dev)
             if (libusb_get_device_descriptor(devs[i], &desc) != LIBUSB_SUCCESS)
                 continue;
             if (desc.idVendor == APPLE_VID_PATH_B &&
-                desc.idProduct == RECOVERY_PID_PATH_B)
+                desc.idProduct >= IRECV_K_RECOVERY_MODE_1 &&
+                desc.idProduct <= IRECV_K_RECOVERY_MODE_4)
                 found = 1;
         }
 
         libusb_free_device_list(devs, 1);
 
         if (found) {
+            dev->is_recovery_mode = 1;
             log_info("[path_b] Recovery mode detected (%ds)", elapsed);
             libusb_exit(ctx);
             return 0;
@@ -406,10 +409,14 @@ static int path_b_execute(device_info_t *dev)
              dev->product_type, dev->cpid,
              (unsigned long long)dev->ecid);
 
-    /* Step 1: DFU -> recovery mode transition */
-    rc = step_reboot_to_recovery(dev);
-    if (rc != 0)
-        return -1;
+    /* Step 1: DFU -> recovery mode transition (skip if already in recovery) */
+    if (dev->is_recovery_mode) {
+        log_info("[path_b] Step 1/10: Device already in recovery mode -- skipping DFU transition");
+    } else {
+        rc = step_reboot_to_recovery(dev);
+        if (rc != 0)
+            return -1;
+    }
 
     /* Step 2: set PWND serial marker via iRecovery setenv */
     rc = step_manipulate_identity(dev);

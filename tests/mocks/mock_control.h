@@ -129,6 +129,14 @@ void mock_irecv_set_device_info(uint32_t pid, uint64_t ecid,
                                 const char *serial_string);
 
 /*
+ * Configure the synthetic irecv_device entry returned by
+ * irecv_devices_get_device_by_client.  Pass all NULLs to clear.
+ */
+void mock_irecv_set_device_db_entry(const char *product_type,
+                                    const char *hardware_model,
+                                    const char *display_name);
+
+/*
  * Force every subsequent irecv_open_* call to fail with the given error
  * code.  This is a sticky flag kept for backwards compatibility; new code
  * should prefer mock_irecv_queue_open_error() for FIFO semantics.

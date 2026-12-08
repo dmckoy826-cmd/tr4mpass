@@ -88,4 +88,7 @@ int  e2e_first_index_of(const char *needle);
  */
 int  e2e_ordering_ok(const char *needle_a, const char *needle_b);
 
+/* Recovery-mode device detection + module probe suite. */
+void run_recovery_detect_tests(void);
+
 #endif /* TR4MPASS_E2E_INTEGRATION_HELPERS_H */

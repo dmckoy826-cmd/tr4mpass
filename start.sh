@@ -73,10 +73,10 @@ main() {
         exit 1
     fi
 
-    # Only parse detailed info if device is in normal mode
-    # (DFU mode devices cannot be queried via lockdownd).
-    if [ "$DEVICE_MODE" = "normal" ]; then
-        msg_info "Querying device information..."
+    # Normal and recovery modes both query device info via --detect-only
+    # (DFU mode avoids opening libusb before checkm8 when lsusb has CPID).
+    if [ "$DEVICE_MODE" = "normal" ] || [ "$DEVICE_MODE" = "recovery" ]; then
+        msg_info "Device in ${DEVICE_MODE} mode. Querying device information..."
         parse_device_info
         display_device_info
         gate_support
@@ -156,7 +156,7 @@ main() {
             --ecid|--ecid=*) has_ecid=1 ;;
         esac
     done
-    if [ "$DEVICE_MODE" = "dfu" ]; then
+    if [ "$DEVICE_MODE" = "dfu" ] || [ "$DEVICE_MODE" = "recovery" ]; then
         if [ $has_cpid -eq 0 ] && [ -n "${DEV_CPID:-}" ] && [ "${DEV_CPID:-}" != "0x0000" ]; then
             run_args+=("--cpid" "$DEV_CPID")
         fi
@@ -166,8 +166,12 @@ main() {
     fi
 
     # Run binary (not exec so we can clean up usbipd afterwards).
-    "$BINARY" "${run_args[@]}"
-    _rc=$?
+    local _rc=0
+    if [ "${NEED_SUDO_USB:-0}" -eq 1 ]; then
+        sudo "$BINARY" "${run_args[@]}" || _rc=$?
+    else
+        "$BINARY" "${run_args[@]}" || _rc=$?
+    fi
     stop_usbipd_auto_attach
     exit $_rc
 }
