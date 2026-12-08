@@ -157,7 +157,11 @@ static int detect_device(device_info_t *dev, const cli_opts_t *opts)
         return 0;
     }
 
-    log_info("No DFU device found, trying normal mode...");
+    log_info("No DFU device found, trying recovery mode...");
+    if (device_detect_recovery(dev) == 0)
+        return 0;
+
+    log_info("No recovery device found, trying normal mode...");
     if (device_detect(dev) < 0) {
         log_error("No device detected. Is it connected via USB?");
         return -1;
@@ -199,14 +203,18 @@ static void register_modules(void)
 static void print_module_diagnostics(const device_info_t *dev)
 {
     log_error("No compatible bypass module for this device");
-    log_error("  DFU=%s CPID=0x%04X Chip=%s checkm8=%s Product=%s",
-              dev->is_dfu_mode ? "YES" : "NO", dev->cpid,
+    log_error("  DFU=%s Recovery=%s CPID=0x%04X Chip=%s checkm8=%s Product=%s",
+              dev->is_dfu_mode ? "YES" : "NO",
+              dev->is_recovery_mode ? "YES" : "NO",
+              dev->cpid,
               dev->chip_name[0] ? dev->chip_name : "(unknown)",
               dev->checkm8_vulnerable ? "YES" : "NO",
               dev->product_type[0] ? dev->product_type : "(unknown)");
 
-    if (!dev->is_dfu_mode)
-        log_error("Both paths require DFU mode. Use ./start.sh or enter DFU manually.");
+    if (dev->is_recovery_mode && dev->checkm8_vulnerable)
+        log_error("Path A (checkm8) requires SecureROM DFU mode, not recovery mode. Enter DFU manually or use ./start.sh.");
+    else if (!dev->is_dfu_mode && !dev->is_recovery_mode)
+        log_error("Bypass requires DFU mode (or recovery mode for Path B). Use ./start.sh or enter DFU manually.");
     else if (dev->cpid == 0)
         log_error("CPID is 0x0000 -- try --cpid to set manually.");
     else if (dev->chip_name[0] == '\0' || strcmp(dev->chip_name, "Unknown") == 0)

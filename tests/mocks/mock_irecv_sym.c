@@ -67,7 +67,13 @@ irecv_error_t irecv_open_with_ecid(irecv_client_t *client, uint64_t ecid)
     c->magic         = IRECV_MAGIC;
     c->info.pid      = (uint16_t)g_irecv_info_pid;
     c->info.ecid     = ecid != 0 ? ecid : g_irecv_info_ecid;
-    c->info.cpid     = 0x8020;
+    {
+        const char *p = strstr(g_irecv_info_serial, "CPID:");
+        char *endp = NULL;
+        unsigned long parsed = p ? strtoul(p + 5, &endp, 16) : 0;
+        c->info.cpid = (p && endp && endp != p + 5) ?
+                       (unsigned int)parsed : 0x8020u;
+    }
     c->info.have_ecid = 1;
     c->info.have_cpid = 1;
     snprintf(c->serial_buf, sizeof(c->serial_buf), "%s",
@@ -284,5 +290,19 @@ irecv_error_t irecv_reboot(irecv_client_t client)
 {
     (void)client;
     mock_log_append("irecv_reboot");
+    return (irecv_error_t)0;
+}
+
+irecv_error_t irecv_devices_get_device_by_client(irecv_client_t client,
+                                                 irecv_device_t *device)
+{
+    mock_log_append("irecv_devices_get_device_by_client");
+    if (!client || !device)
+        return (irecv_error_t)-4;
+    if (!g_irecv_db_entry_set) {
+        *device = NULL;
+        return (irecv_error_t)-255;
+    }
+    *device = &g_irecv_db_entry;
     return (irecv_error_t)0;
 }

@@ -354,4 +354,5 @@ run_path_b_integration_tests(void)
     test_path_b_identity_recovery_already_marked();
     test_path_b_e2e_activation_rejected_by_nonce_barrier();
     test_path_b_e2e_signal_detection_cellular_vs_wifi();
+    run_recovery_detect_tests();
 }

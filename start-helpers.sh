@@ -305,6 +305,23 @@ check_dfu() {
     return 1
 }
 
+check_recovery() {
+    case "$DETECTED_OS" in
+        macos)
+            system_profiler SPUSBDataType 2>/dev/null | grep -Eq "0x128[0-3]"
+            return $?
+            ;;
+        linux|wsl)
+            if command -v lsusb >/dev/null 2>&1; then
+                lsusb 2>/dev/null | grep -Eiq "05ac:128[0-3]"
+                return $?
+            fi
+            return 1
+            ;;
+    esac
+    return 1
+}
+
 check_normal() {
     if command -v idevice_id >/dev/null 2>&1; then
         local devices
@@ -354,10 +371,14 @@ start_usbipd_auto_attach() {
     if ! command -v powershell.exe >/dev/null 2>&1; then
         return 0
     fi
-    msg_info "Starting usbipd auto-attach (keeps device visible after USB resets)..."
+    local hw_id="05ac:1227"
+    if [ "${DEVICE_MODE:-}" = "recovery" ]; then
+        hw_id="05ac:1281"
+    fi
+    msg_info "Starting usbipd auto-attach (${hw_id}, keeps device visible after USB resets)..."
     USBIPD_AUTOATTACH_PID=$(
         powershell.exe -NoProfile -Command \
-            'Start-Process -FilePath usbipd -ArgumentList "attach","--hardware-id","05ac:1227","--wsl","--auto-attach" -WindowStyle Hidden -PassThru | Select-Object -ExpandProperty Id' \
+            "Start-Process -FilePath usbipd -ArgumentList \"attach\",\"--hardware-id\",\"${hw_id}\",\"--wsl\",\"--auto-attach\" -WindowStyle Hidden -PassThru | Select-Object -ExpandProperty Id" \
             2>/dev/null | tr -d '\r\n'
     ) || USBIPD_AUTOATTACH_PID=""
     if [ -n "$USBIPD_AUTOATTACH_PID" ]; then
@@ -423,6 +444,12 @@ wait_for_device() {
             DEVICE_MODE="dfu"
             echo ""
             msg_ok "Device detected in DFU mode!"
+            return 0
+        fi
+        if check_recovery; then
+            DEVICE_MODE="recovery"
+            echo ""
+            msg_ok "Device detected in recovery mode!"
             return 0
         fi
         if check_normal; then
@@ -496,31 +523,48 @@ parse_device_info() {
         return 0
     fi
 
-    DEV_MODEL="$(echo "$output" | grep "Product Type:" | sed 's/.*Product Type:[[:space:]]*//')"
-    DEV_CHIP_NAME="$(echo "$output" | grep "Chip Name:" | sed 's/.*Chip Name:[[:space:]]*//')"
-    DEV_CPID="$(echo "$output" | grep "CPID:" | sed 's/.*CPID:[[:space:]]*//')"
-    DEV_ECID="$(echo "$output" | grep "ECID:" | sed 's/.*ECID:[[:space:]]*//')"
-    DEV_IOS="$(echo "$output" | grep "iOS Version:" | sed 's/.*iOS Version:[[:space:]]*//')"
-    DEV_SERIAL="$(echo "$output" | grep "Serial:" | sed 's/.*Serial:[[:space:]]*//')"
-    DEV_IMEI="$(echo "$output" | grep "IMEI:" | sed 's/.*IMEI:[[:space:]]*//')"
-    DEV_CHECKM8="$(echo "$output" | grep "checkm8 vuln:" | sed 's/.*checkm8 vuln:[[:space:]]*//')"
-    DEV_DFU="$(echo "$output" | grep "DFU Mode:" | sed 's/.*DFU Mode:[[:space:]]*//')"
+    DEV_MODEL="$(echo "$output" | grep "^[[:space:]]*Product Type:" | sed 's/.*Product Type:[[:space:]]*//')"
+    DEV_CHIP_NAME="$(echo "$output" | grep "^[[:space:]]*Chip Name:" | sed 's/.*Chip Name:[[:space:]]*//')"
+    DEV_CPID="$(echo "$output" | grep "^[[:space:]]*CPID:" | sed 's/.*CPID:[[:space:]]*//')"
+    DEV_ECID="$(echo "$output" | grep "^[[:space:]]*ECID:" | sed 's/.*ECID:[[:space:]]*//')"
+    DEV_IOS="$(echo "$output" | grep "^[[:space:]]*iOS Version:" | sed 's/.*iOS Version:[[:space:]]*//')"
+    DEV_SERIAL="$(echo "$output" | grep "^[[:space:]]*Serial:" | sed 's/.*Serial:[[:space:]]*//')"
+    DEV_IMEI="$(echo "$output" | grep "^[[:space:]]*IMEI:" | sed 's/.*IMEI:[[:space:]]*//')"
+    DEV_CHECKM8="$(echo "$output" | grep "^[[:space:]]*checkm8 vuln:" | sed 's/.*checkm8 vuln:[[:space:]]*//')"
+    DEV_DFU="$(echo "$output" | grep "^[[:space:]]*DFU Mode:" | sed 's/.*DFU Mode:[[:space:]]*//')"
+    DEV_RECOVERY="$(echo "$output" | grep "^[[:space:]]*Recovery Mode:" | sed 's/.*Recovery Mode:[[:space:]]*//')"
 
     # Fallback: if libusb string descriptor reads time out, parse CPID/ECID
-    # from lsusb's iSerial line so the exploit can proceed with --cpid/--ecid.
-    if [ "$DEVICE_MODE" = "dfu" ] &&
+    # from lsusb's iSerial line so the run can proceed with --cpid/--ecid.
+    if { [ "$DEVICE_MODE" = "dfu" ] || [ "$DEVICE_MODE" = "recovery" ]; } &&
        { [ -z "$DEV_CPID" ] || [ "$DEV_CPID" = "0x0000" ]; } &&
        command -v lsusb >/dev/null 2>&1; then
-        dfu_serial_fallback="$(
-            lsusb -v -d 05ac:1227 2>/dev/null |
-            sed -n 's/.*iSerial[[:space:]]\+[0-9]\+[[:space:]]\+//p' |
-            grep 'CPID:' | head -n1
-        )"
+        if [ "$DEVICE_MODE" = "dfu" ]; then
+            dfu_serial_fallback="$(
+                lsusb -v -d 05ac:1227 2>/dev/null |
+                sed -n 's/.*iSerial[[:space:]]\+[0-9]\+[[:space:]]\+//p' |
+                grep 'CPID:' | head -n1
+            )"
+        else
+            dfu_serial_fallback="$(
+                for _pid in 1280 1281 1282 1283; do
+                    lsusb -v -d "05ac:${_pid}" 2>/dev/null
+                done |
+                sed -n 's/.*iSerial[[:space:]]\+[0-9]\+[[:space:]]\+//p' |
+                grep 'CPID:' | head -n1
+            )"
+        fi
         if [ -n "$dfu_serial_fallback" ]; then
             DEV_SERIAL="$dfu_serial_fallback"
             DEV_CPID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*CPID:\([0-9A-Fa-f]\+\).*/0x\1/p')"
             DEV_ECID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*ECID:\([0-9A-Fa-f]\+\).*/0x\1/p')"
-            msg_warn "Using DFU serial fallback from lsusb (libusb descriptor reads timed out)."
+            case "${DEV_CPID#0x}" in
+                8950|8955|8947|7002|8002|8960|7000|7001|8000|8003|8001|8010|8011|8012|8015)
+                    DEV_CHECKM8="YES" ;;
+                *)
+                    DEV_CHECKM8="NO" ;;
+            esac
+            msg_warn "Using ${DEVICE_MODE} serial fallback from lsusb (libusb descriptor reads timed out)."
         fi
     fi
 
@@ -640,9 +684,11 @@ handle_dfu_requirement() {
         return 0
     fi
     if [ "$DEV_CHECKM8" = "YES" ]; then
-        wait_for_dfu_entry "Path A (checkm8) requires DFU mode, but device is in normal mode."
+        wait_for_dfu_entry "Path A (checkm8) requires DFU mode, but device is in ${DEVICE_MODE} mode."
+    elif [ "$DEVICE_MODE" = "recovery" ]; then
+        return 0
     elif [ "$DEV_STATUS" = "SUPPORTED" ]; then
-        wait_for_dfu_entry "Path B (A12+ bypass) requires DFU mode, but device is in normal mode."
+        wait_for_dfu_entry "Path B (A12+ bypass) requires DFU or recovery mode, but device is in normal mode."
     fi
 }
 

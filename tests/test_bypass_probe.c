@@ -28,7 +28,7 @@ static int mock_probe_path_b(device_info_t *dev)
 {
     if (!dev) return -1;
     if (dev->checkm8_vulnerable != 0) return 0;
-    if (dev->is_dfu_mode != 1) return 0;
+    if (dev->is_dfu_mode != 1 && dev->is_recovery_mode != 1) return 0;
     return 1;
 }
 
@@ -97,6 +97,20 @@ static void test_probe_path_b_not_dfu(void)
     ASSERT_EQ(mock_probe_path_b(&dev), 0);
 }
 
+static void test_probe_recovery_mode(void)
+{
+    device_info_t dev_a11 = make_dev(1, 0);
+    device_info_t dev_a12 = make_dev(0, 0);
+    dev_a11.is_recovery_mode = 1;
+    dev_a12.is_recovery_mode = 1;
+
+    /* Path A (checkm8) requires DFU; recovery mode is rejected. */
+    ASSERT_EQ(mock_probe_path_a(&dev_a11), 0);
+    /* Path B (A12+) accepts recovery mode directly. */
+    ASSERT_EQ(mock_probe_path_b(&dev_a11), 0);
+    ASSERT_EQ(mock_probe_path_b(&dev_a12), 1);
+}
+
 static void test_probe_select_prefers_a(void)
 {
     /* Both modules registered; checkm8-vulnerable device -> Path A selected */
@@ -123,6 +137,17 @@ static void test_probe_select_no_match(void)
     /* Normal mode A12+ device -> neither probe matches */
     device_info_t dev = make_dev(0, 0);
     ASSERT_NULL(bypass_select(&dev));
+
+    /* Recovery mode A11 (checkm8) -> neither probe matches */
+    dev = make_dev(1, 0);
+    dev.is_recovery_mode = 1;
+    ASSERT_NULL(bypass_select(&dev));
+
+    /* Recovery mode A12+ -> Path B selected */
+    dev = make_dev(0, 0);
+    dev.is_recovery_mode = 1;
+    ASSERT_NOTNULL(bypass_select(&dev));
+    ASSERT_EQ(strcmp(bypass_select(&dev)->name, "mock_path_b"), 0);
 }
 
 void run_bypass_probe_tests(void)
@@ -134,6 +159,7 @@ void run_bypass_probe_tests(void)
     test_probe_path_b_compatible();
     test_probe_path_b_a11();
     test_probe_path_b_not_dfu();
+    test_probe_recovery_mode();
     /* These three share a module registry -- must run after the others */
     test_probe_select_prefers_a();
     test_probe_select_falls_to_b();

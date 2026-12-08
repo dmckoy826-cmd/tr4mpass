@@ -20,8 +20,13 @@ irecv_open_error_slot_t    g_irecv_open_error_slots[IRECV_OPEN_ERROR_SLOTS];
 irecv_send_file_stage_t    g_irecv_send_file_stages[IRECV_SEND_FILE_STAGES];
 uint32_t  g_irecv_info_pid  = 0x1281;
 uint64_t  g_irecv_info_ecid;
-char      g_irecv_info_serial[128] =
+char      g_irecv_info_serial[256] =
     "CPID:8020 CPRV:11 ECID:0012345678ABCDEF";
+struct irecv_device g_irecv_db_entry;
+char      g_irecv_db_product[64];
+char      g_irecv_db_hwmodel[64];
+char      g_irecv_db_name[64];
+int       g_irecv_db_entry_set;
 
 void mock_irecv_reset(void)
 {
@@ -47,6 +52,11 @@ void mock_irecv_reset(void)
     g_irecv_info_ecid            = 0;
     snprintf(g_irecv_info_serial, sizeof(g_irecv_info_serial), "%s",
              "CPID:8020 CPRV:11 ECID:0012345678ABCDEF");
+    memset(&g_irecv_db_entry, 0, sizeof(g_irecv_db_entry));
+    g_irecv_db_product[0] = '\0';
+    g_irecv_db_hwmodel[0] = '\0';
+    g_irecv_db_name[0]    = '\0';
+    g_irecv_db_entry_set  = 0;
 }
 
 void mock_irecv_expect_command(const char *cmd_substring)
@@ -91,6 +101,26 @@ void mock_irecv_set_device_info(uint32_t pid, uint64_t ecid,
     g_irecv_info_ecid = ecid;
     snprintf(g_irecv_info_serial, sizeof(g_irecv_info_serial), "%s",
              serial_string ? serial_string : "");
+}
+
+void mock_irecv_set_device_db_entry(const char *product_type,
+                                    const char *hardware_model,
+                                    const char *display_name)
+{
+    if (!product_type && !hardware_model && !display_name) {
+        g_irecv_db_entry_set = 0;
+        return;
+    }
+    snprintf(g_irecv_db_product, sizeof(g_irecv_db_product), "%s",
+             product_type ? product_type : "");
+    snprintf(g_irecv_db_hwmodel, sizeof(g_irecv_db_hwmodel), "%s",
+             hardware_model ? hardware_model : "");
+    snprintf(g_irecv_db_name, sizeof(g_irecv_db_name), "%s",
+             display_name ? display_name : "");
+    g_irecv_db_entry.product_type   = g_irecv_db_product[0] ? g_irecv_db_product : NULL;
+    g_irecv_db_entry.hardware_model = g_irecv_db_hwmodel[0] ? g_irecv_db_hwmodel : NULL;
+    g_irecv_db_entry.display_name   = g_irecv_db_name[0]    ? g_irecv_db_name    : NULL;
+    g_irecv_db_entry_set            = 1;
 }
 
 /*
