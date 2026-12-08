@@ -107,6 +107,8 @@ int device_detect_recovery(device_info_t *dev)
     const struct irecv_device_info *info      = NULL;
     irecv_device_t                  irecv_dev = NULL;
 
+    int                             saw_usb   = 0;
+
     if (!dev) {
         log_error("NULL device_info_t pointer");
         return -1;
@@ -116,12 +118,21 @@ int device_detect_recovery(device_info_t *dev)
 
     /* Single-attempt probe first so normal-mode startup stays instant. */
     err = irecv_open_with_ecid(&client, 0);
-    if ((err != IRECV_E_SUCCESS || !client) && usb_has_recovery_device()) {
-        log_debug("Recovery USB device visible; retrying irecv_open...");
-        err = irecv_open_with_ecid_and_attempts(&client, 0, 5);
+    if (err != IRECV_E_SUCCESS || !client) {
+        saw_usb = usb_has_recovery_device();
+        if (saw_usb) {
+            log_debug("Recovery USB device visible; retrying irecv_open...");
+            err = irecv_open_with_ecid_and_attempts(&client, 0, 5);
+        }
     }
     if (err != IRECV_E_SUCCESS || !client) {
-        log_debug("No iRecovery device opened (%s)", irecv_strerror(err));
+        if (saw_usb)
+            log_error("Recovery USB device (05ac:1280..1283) is connected, "
+                      "but libirecovery could not open it: %s "
+                      "(check USB permissions or run with sudo)",
+                      irecv_strerror(err));
+        else
+            log_debug("No iRecovery device opened (%s)", irecv_strerror(err));
         return -1;
     }
 

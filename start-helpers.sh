@@ -250,8 +250,14 @@ install_deps() {
 
 build_project() {
     if [ -f "$BINARY" ] && [ -x "$BINARY" ]; then
-        msg_ok "Binary already built: $BINARY"
-        return 0
+        local newer_src=""
+        newer_src="$(find "$SCRIPT_DIR/src" "$SCRIPT_DIR/include" "$SCRIPT_DIR/Makefile" \
+            -newer "$BINARY" -print -quit 2>/dev/null || true)"
+        if [ -z "$newer_src" ]; then
+            msg_ok "Binary already built: $BINARY"
+            return 0
+        fi
+        msg_info "Source files updated since last build -- rebuilding tr4mpass..."
     fi
 
     if [ -d "$BINARY" ]; then
@@ -291,15 +297,15 @@ build_project() {
 check_dfu() {
     case "$DETECTED_OS" in
         macos)
-            system_profiler SPUSBDataType 2>/dev/null | grep -q "0x1227"
-            return $?
+            if system_profiler SPUSBDataType 2>/dev/null | grep -q "0x1227"; then
+                return 0
+            fi
             ;;
         linux|wsl)
-            if command -v lsusb >/dev/null 2>&1; then
-                lsusb 2>/dev/null | grep -q "05ac:1227"
-                return $?
+            if command -v lsusb >/dev/null 2>&1 &&
+               lsusb 2>/dev/null | grep -q "05ac:1227"; then
+                return 0
             fi
-            return 1
             ;;
     esac
     return 1
@@ -308,15 +314,15 @@ check_dfu() {
 check_recovery() {
     case "$DETECTED_OS" in
         macos)
-            system_profiler SPUSBDataType 2>/dev/null | grep -Eq "0x128[0-3]"
-            return $?
+            if system_profiler SPUSBDataType 2>/dev/null | grep -Eq "0x128[0-3]"; then
+                return 0
+            fi
             ;;
         linux|wsl)
-            if command -v lsusb >/dev/null 2>&1; then
-                lsusb 2>/dev/null | grep -Eiq "05ac:128[0-3]"
-                return $?
+            if command -v lsusb >/dev/null 2>&1 &&
+               lsusb 2>/dev/null | grep -Eiq "05ac:128[0-3]"; then
+                return 0
             fi
-            return 1
             ;;
     esac
     return 1
@@ -472,14 +478,26 @@ wait_for_device() {
 # Device info parsing                                                 #
 # ------------------------------------------------------------------ #
 
+# Extract the first matching "Label: value" field from multi-line output
+# without ever failing under `set -euo pipefail` when the label is absent.
+extract_info_field() {
+    local text="$1"
+    local label="$2"
+    printf '%s\n' "$text" |
+        sed -n "s/^[[:space:]]*${label}:[[:space:]]*//p" |
+        head -n1 || true
+}
+
 parse_device_info() {
-    local output
-    local dfu_serial_fallback
+    local output=""
+    local dfu_serial_fallback=""
+    local detect_rc=0
 
     DEV_MODEL="" DEV_CHIP_NAME="" DEV_CPID="" DEV_ECID="" DEV_IOS=""
-    DEV_SERIAL="" DEV_IMEI="" DEV_CHECKM8="" DEV_DFU=""
+    DEV_SERIAL="" DEV_IMEI="" DEV_CHECKM8="" DEV_DFU="" DEV_RECOVERY=""
     DEV_BYPASS="(none)"
     DEV_STATUS="UNSUPPORTED"
+    NEED_SUDO_USB=0
 
     # On Linux/WSL DFU, prefer lsusb directly so the wrapper does not
     # consume a libusb session before the real exploit starts.
@@ -487,12 +505,12 @@ parse_device_info() {
         dfu_serial_fallback="$(
             lsusb -v -d 05ac:1227 2>/dev/null |
             sed -n 's/.*iSerial[[:space:]]\+[0-9]\+[[:space:]]\+//p' |
-            grep 'CPID:' | head -n1
+            grep 'CPID:' | head -n1 || true
         )"
         if [ -n "$dfu_serial_fallback" ]; then
             DEV_SERIAL="$dfu_serial_fallback"
-            DEV_CPID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*CPID:\([0-9A-Fa-f]\+\).*/0x\1/p')"
-            DEV_ECID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*ECID:\([0-9A-Fa-f]\+\).*/0x\1/p')"
+            DEV_CPID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*CPID:\([0-9A-Fa-f]\+\).*/0x\1/p' || true)"
+            DEV_ECID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*ECID:\([0-9A-Fa-f]\+\).*/0x\1/p' || true)"
             DEV_DFU="YES"
             msg_warn "Using DFU serial info from lsusb to avoid a pre-exploit libusb probe."
         fi
@@ -514,7 +532,26 @@ parse_device_info() {
         return 0
     fi
 
-    output="$("$BINARY" --detect-only 2>&1)" || true
+    output="$("$BINARY" --detect-only 2>&1)" || detect_rc=$?
+
+    # On Linux, raw USB access to recovery/DFU devices often requires root
+    # when udev rules are not installed. If non-root --detect-only failed and
+    # cached passwordless sudo is available, retry once with sudo -n.
+    if [ $detect_rc -ne 0 ] &&
+       { [ "$DEVICE_MODE" = "recovery" ] || [ "$DEVICE_MODE" = "dfu" ]; } &&
+       { [ "$DETECTED_OS" = "linux" ] || [ "$DETECTED_OS" = "wsl" ]; } &&
+       [ "$(id -u)" -ne 0 ] &&
+       command -v sudo >/dev/null 2>&1; then
+        local sudo_out=""
+        local sudo_rc=0
+        sudo_out="$(sudo -n "$BINARY" --detect-only 2>&1)" || sudo_rc=$?
+        if [ $sudo_rc -eq 0 ] && [ -n "$sudo_out" ]; then
+            output="$sudo_out"
+            detect_rc=0
+            NEED_SUDO_USB=1
+            msg_info "Queried ${DEVICE_MODE} device using cached sudo privileges."
+        fi
+    fi
 
     if [ -z "$output" ]; then
         msg_err "Device query returned no output (binary may have crashed or device disconnected)."
@@ -523,16 +560,16 @@ parse_device_info() {
         return 0
     fi
 
-    DEV_MODEL="$(echo "$output" | grep "^[[:space:]]*Product Type:" | sed 's/.*Product Type:[[:space:]]*//')"
-    DEV_CHIP_NAME="$(echo "$output" | grep "^[[:space:]]*Chip Name:" | sed 's/.*Chip Name:[[:space:]]*//')"
-    DEV_CPID="$(echo "$output" | grep "^[[:space:]]*CPID:" | sed 's/.*CPID:[[:space:]]*//')"
-    DEV_ECID="$(echo "$output" | grep "^[[:space:]]*ECID:" | sed 's/.*ECID:[[:space:]]*//')"
-    DEV_IOS="$(echo "$output" | grep "^[[:space:]]*iOS Version:" | sed 's/.*iOS Version:[[:space:]]*//')"
-    DEV_SERIAL="$(echo "$output" | grep "^[[:space:]]*Serial:" | sed 's/.*Serial:[[:space:]]*//')"
-    DEV_IMEI="$(echo "$output" | grep "^[[:space:]]*IMEI:" | sed 's/.*IMEI:[[:space:]]*//')"
-    DEV_CHECKM8="$(echo "$output" | grep "^[[:space:]]*checkm8 vuln:" | sed 's/.*checkm8 vuln:[[:space:]]*//')"
-    DEV_DFU="$(echo "$output" | grep "^[[:space:]]*DFU Mode:" | sed 's/.*DFU Mode:[[:space:]]*//')"
-    DEV_RECOVERY="$(echo "$output" | grep "^[[:space:]]*Recovery Mode:" | sed 's/.*Recovery Mode:[[:space:]]*//')"
+    DEV_MODEL="$(extract_info_field "$output" "Product Type")"
+    DEV_CHIP_NAME="$(extract_info_field "$output" "Chip Name")"
+    DEV_CPID="$(extract_info_field "$output" "CPID")"
+    DEV_ECID="$(extract_info_field "$output" "ECID")"
+    DEV_IOS="$(extract_info_field "$output" "iOS Version")"
+    DEV_SERIAL="$(extract_info_field "$output" "Serial")"
+    DEV_IMEI="$(extract_info_field "$output" "IMEI")"
+    DEV_CHECKM8="$(extract_info_field "$output" "checkm8 vuln")"
+    DEV_DFU="$(extract_info_field "$output" "DFU Mode")"
+    DEV_RECOVERY="$(extract_info_field "$output" "Recovery Mode")"
 
     # Fallback: if libusb string descriptor reads time out, parse CPID/ECID
     # from lsusb's iSerial line so the run can proceed with --cpid/--ecid.
@@ -543,21 +580,21 @@ parse_device_info() {
             dfu_serial_fallback="$(
                 lsusb -v -d 05ac:1227 2>/dev/null |
                 sed -n 's/.*iSerial[[:space:]]\+[0-9]\+[[:space:]]\+//p' |
-                grep 'CPID:' | head -n1
+                grep 'CPID:' | head -n1 || true
             )"
         else
             dfu_serial_fallback="$(
                 for _pid in 1280 1281 1282 1283; do
-                    lsusb -v -d "05ac:${_pid}" 2>/dev/null
+                    lsusb -v -d "05ac:${_pid}" 2>/dev/null || true
                 done |
                 sed -n 's/.*iSerial[[:space:]]\+[0-9]\+[[:space:]]\+//p' |
-                grep 'CPID:' | head -n1
+                grep 'CPID:' | head -n1 || true
             )"
         fi
         if [ -n "$dfu_serial_fallback" ]; then
             DEV_SERIAL="$dfu_serial_fallback"
-            DEV_CPID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*CPID:\([0-9A-Fa-f]\+\).*/0x\1/p')"
-            DEV_ECID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*ECID:\([0-9A-Fa-f]\+\).*/0x\1/p')"
+            DEV_CPID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*CPID:\([0-9A-Fa-f]\+\).*/0x\1/p' || true)"
+            DEV_ECID="$(printf '%s\n' "$dfu_serial_fallback" | sed -n 's/.*ECID:\([0-9A-Fa-f]\+\).*/0x\1/p' || true)"
             case "${DEV_CPID#0x}" in
                 8950|8955|8947|7002|8002|8960|7000|7001|8000|8003|8001|8010|8011|8012|8015)
                     DEV_CHECKM8="YES" ;;
@@ -565,6 +602,18 @@ parse_device_info() {
                     DEV_CHECKM8="NO" ;;
             esac
             msg_warn "Using ${DEVICE_MODE} serial fallback from lsusb (libusb descriptor reads timed out)."
+        fi
+    fi
+
+    # Surface the underlying error if --detect-only failed to identify CPID.
+    if [ -z "$DEV_CPID" ] || [ "$DEV_CPID" = "0x0000" ]; then
+        local err_line=""
+        err_line="$(printf '%s\n' "$output" | grep '\[ERROR\]' | tail -n1 || true)"
+        [ -n "$err_line" ] && msg_warn "tr4mpass --detect-only: $err_line"
+        if { [ "$DEVICE_MODE" = "recovery" ] || [ "$DEVICE_MODE" = "dfu" ]; } &&
+           { [ "$DETECTED_OS" = "linux" ] || [ "$DETECTED_OS" = "wsl" ]; } &&
+           [ "$(id -u)" -ne 0 ]; then
+            msg_info "Tip: On Linux, raw USB ${DEVICE_MODE} access may require root privileges: sudo ./start.sh"
         fi
     fi
 

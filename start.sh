@@ -166,8 +166,12 @@ main() {
     fi
 
     # Run binary (not exec so we can clean up usbipd afterwards).
-    "$BINARY" "${run_args[@]}"
-    _rc=$?
+    local _rc=0
+    if [ "${NEED_SUDO_USB:-0}" -eq 1 ]; then
+        sudo "$BINARY" "${run_args[@]}" || _rc=$?
+    else
+        "$BINARY" "${run_args[@]}" || _rc=$?
+    fi
     stop_usbipd_auto_attach
     exit $_rc
 }
