@@ -43,8 +43,9 @@ typedef struct {
     int      checkm8_vulnerable;               /* 1 if A5-A11, 0 if A12+         */
 
     /* Connectivity */
-    int is_cellular;     /* 1 if IMEI or MEID present */
-    int is_dfu_mode;     /* 0 in this module; set by usb_dfu */
+    int is_cellular;       /* 1 if IMEI or MEID present */
+    int is_dfu_mode;       /* 0 in this module; set by usb_dfu */
+    int is_recovery_mode;  /* 1 when detected in iBoot recovery (0x1280..0x1283) */
 
     /* USB handle for DFU mode (NULL when not in DFU) */
     libusb_device_handle *usb;
@@ -63,10 +64,21 @@ typedef struct {
 } device_info_t;
 
 /*
- * device_detect -- Find and connect to the first available USB device.
+ * device_detect -- Find and connect to the first available USB device
+ * in normal mode via libimobiledevice/lockdownd.
  * Populates dev->handle and dev->lockdown. Returns 0 on success, -1 on error.
  */
 int device_detect(device_info_t *dev);
+
+/*
+ * device_detect_recovery -- Detect a connected Apple device in iBoot
+ * Recovery Mode (USB PIDs 0x1280..0x1283) via libirecovery and populate
+ * available identity/chip fields (cpid, ecid, serial, imei, chip_name,
+ * product_type, hardware_model, is_recovery_mode=1).
+ * Closes the temporary irecovery handle before returning.
+ * Returns 0 on success, -1 if no recovery-mode device is connected.
+ */
+int device_detect_recovery(device_info_t *dev);
 
 /*
  * device_query_info -- Query all device properties via lockdownd.

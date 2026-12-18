@@ -15,7 +15,7 @@
 struct irecv_client_private {
     uint32_t magic;
     struct irecv_device_info info;
-    char serial_buf[128];
+    char serial_buf[256];
 };
 
 #define IRECV_MAGIC 0x49525256u  /* "IRRV" */
@@ -79,6 +79,11 @@ extern irecv_open_error_slot_t g_irecv_open_error_slots[IRECV_OPEN_ERROR_SLOTS];
 extern irecv_send_file_stage_t g_irecv_send_file_stages[IRECV_SEND_FILE_STAGES];
 extern uint32_t  g_irecv_info_pid;
 extern uint64_t  g_irecv_info_ecid;
-extern char      g_irecv_info_serial[128];
+extern char      g_irecv_info_serial[256];
+extern struct irecv_device g_irecv_db_entry;
+extern char      g_irecv_db_product[64];
+extern char      g_irecv_db_hwmodel[64];
+extern char      g_irecv_db_name[64];
+extern int       g_irecv_db_entry_set;
 
 #endif /* TR4MPASS_MOCK_IRECV_INTERNAL_H */
